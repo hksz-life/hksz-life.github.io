@@ -7,6 +7,7 @@
   <title>港深生活指南 — 香港与深圳步行路线、地铁与吃喝看展地图</title>
   <meta name="description" content="港深双城互动生活与漫游地图：收录香港与深圳 111 条实测步行与山海徒步路线、27 条港铁与深圳地铁线路、960+ 吃喝探店、咖啡甜品、艺术看展与户外去处。" />
   <link rel="canonical" href="https://hksz-life.github.io/" />
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://hksz-life.github.io/llms.txt" />
   <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="港深生活指南" />
@@ -20,13 +21,53 @@
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
-      "@type": "WebApplication",
-      "name": "港深生活指南",
-      "url": "https://hksz-life.github.io/",
-      "inLanguage": "zh-Hans",
-      "applicationCategory": "TravelApplication",
-      "operatingSystem": "Any",
-      "description": "港深双城互动生活与漫游地图：收录香港与深圳 111 条实测步行与山海徒步路线、27 条港铁与深圳地铁线路、960+ 吃喝探店、咖啡甜品、艺术看展与户外去处。"
+      "@graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://hksz-life.github.io/#website",
+          "name": "港深生活指南",
+          "url": "https://hksz-life.github.io/",
+          "inLanguage": "zh-Hans",
+          "description": "香港与深圳步行漫游路线、港铁与深圳地铁线路及精选吃喝看展地点双城指南"
+        },
+        {
+          "@type": "WebApplication",
+          "@id": "https://hksz-life.github.io/#app",
+          "name": "港深生活指南",
+          "url": "https://hksz-life.github.io/",
+          "isPartOf": { "@id": "https://hksz-life.github.io/#website" },
+          "inLanguage": "zh-Hans",
+          "applicationCategory": "TravelApplication",
+          "operatingSystem": "Any",
+          "dateModified": "2026-11-27",
+          "keywords": [
+            "港深生活指南",
+            "香港步行路线",
+            "深圳步行路线",
+            "麦理浩径",
+            "凤凰径",
+            "港铁线路图",
+            "深圳地铁",
+            "香港吃喝探店",
+            "深圳美食看展"
+          ],
+          "areaServed": [
+            { "@type": "City", "name": "香港", "alternateName": "Hong Kong" },
+            { "@type": "City", "name": "深圳", "alternateName": "Shenzhen" }
+          ],
+          "offers": {
+            "@type": "Offer",
+            "price": "0",
+            "priceCurrency": "HKD"
+          },
+          "hasPart": {
+            "@type": "CollectionPage",
+            "name": "港深生活指南文字目录与路线地点索引",
+            "url": "https://hksz-life.github.io/guide.html"
+          },
+          "description": "港深双城互动生活与漫游地图：收录香港与深圳 111 条实测步行与山海徒步路线、27 条港铁与深圳地铁线路、960+ 吃喝探店、咖啡甜品、艺术看展与户外去处。"
+        }
+      ]
     }
   </script>
 </head>
@@ -35,7 +76,7 @@
     <main style="max-width:720px;margin:48px auto;padding:0 20px;font-family:system-ui,-apple-system,sans-serif;color:#182b2e;line-height:1.7">
       <h1>港深生活指南</h1>
       <p>港深双城互动生活与漫游地图，汇集香港与深圳 111 条实测城市街巷、山海海岸与麦理浩径/凤凰径徒步路线，覆盖 10 条香港港铁与 17 条深圳地铁共 27 条轨道交通线路，以及 960+ 精选港深吃喝探店、咖啡甜品、艺术看展与户外打卡去处。</p>
-      <p><a href="./guide.html">浏览港深路线与精选地点文字目录</a></p>
+      <p><a href="./guide.html">浏览港深路线与精选地点文字目录</a> · <a href="./llms.txt">AI / LLM 索引 (llms.txt)</a></p>
     </main>
   </div>
   <script type="module" src="/src/main.tsx"></script>

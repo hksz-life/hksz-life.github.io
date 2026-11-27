@@ -1,5 +1,64 @@
 User-agent: *
 Allow: /
+Allow: /guide.html
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /data/
+
+User-agent: OAI-SearchBot
+Allow: /
+Allow: /guide.html
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /data/
+
+User-agent: GPTBot
+Allow: /
+Allow: /guide.html
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /data/
+
+User-agent: ChatGPT-User
+Allow: /
+Allow: /guide.html
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /data/
+
+User-agent: PerplexityBot
+Allow: /
+Allow: /guide.html
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /data/
+
+User-agent: ClaudeBot
+Allow: /
+Allow: /guide.html
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /data/
+
+User-agent: Google-Extended
+Allow: /
+Allow: /guide.html
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /data/
+
+User-agent: Applebot-Extended
+Allow: /
+Allow: /guide.html
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /data/
+
+User-agent: Bingbot
+Allow: /
+Allow: /guide.html
+Allow: /llms.txt
+Allow: /llms-full.txt
 Disallow: /data/
 
 Sitemap: https://hksz-life.github.io/sitemap.xml

@@ -1,8 +1,12 @@
-"""Generate SEO assets (public/robots.txt, public/sitemap.xml, public/guide.html) from live map data."""
+#!/usr/bin/env python3
+"""Generate static SEO & GEO files (robots.txt, sitemap.xml, llms.txt, llms-full.txt, guide.html) from public/data/."""
+
 import datetime
 import html
 import json
 import pathlib
+from collections import Counter
+from urllib.parse import quote
 
 BASE_URL = "https://hksz-life.github.io"
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -11,17 +15,72 @@ PUBLIC = ROOT / "public"
 
 EXCLUDED_SPOT_CATS = {"超市", "商场", "医院", "校园设施"}
 CLOSED_STATUSES = {"closed", "ended", "paused"}
+STATUS_ZH = {"closed": "已结业", "ended": "已结束", "paused": "暂停营业", "seasonal": "季节性开放"}
 CAT_ORDER = ["吃喝探店", "咖啡甜品", "艺术看展", "户外自然", "机位与拍照", "酒吧饮品", "旅行", "待分类"]
 CLIMB_ZH = {"flat": "平路", "moderate": "缓坡/阶梯", "steep": "陡坡爬升"}
+AI_BOTS = [
+    "*",
+    "OAI-SearchBot",
+    "GPTBot",
+    "ChatGPT-User",
+    "PerplexityBot",
+    "ClaudeBot",
+    "Google-Extended",
+    "Applebot-Extended",
+    "Bingbot",
+]
+
+
+def clean_inline(val: object) -> str:
+    return " ".join(str(val or "").split())
+
+
+def select_representative_routes(routes: list[dict], limit: int) -> list[dict]:
+    """Pick a category-diverse subset of routes in deterministic order."""
+    picked: list[dict] = []
+    seen_ids: set[str] = set()
+    by_cat: dict[str, list[dict]] = {}
+    for r in routes:
+        cat = clean_inline((r.get("categories") or ["路线"])[0]) or "路线"
+        by_cat.setdefault(cat, []).append(r)
+
+    cats = list(by_cat.keys())
+    idx = 0
+    while len(picked) < limit and any(idx < len(by_cat[c]) for c in cats):
+        for c in cats:
+            if idx < len(by_cat[c]) and len(picked) < limit:
+                r = by_cat[c][idx]
+                rid = str(r.get("id", ""))
+                if rid not in seen_ids:
+                    picked.append(r)
+                    seen_ids.add(rid)
+        idx += 1
+    return picked
+
+
+def format_route_meta(r: dict) -> str:
+    cat = clean_inline((r.get("categories") or ["路线"])[0]) or "路线"
+    dist_m = r.get("distance")
+    dist_str = f"{dist_m / 1000:.1f} km" if isinstance(dist_m, (int, float)) else ""
+    walk_min = r.get("walkingMinutes")
+    walk_str = f"步行 {walk_min} 分钟" if isinstance(walk_min, (int, float)) else ""
+    climb = CLIMB_ZH.get(str(r.get("climbLevel", "")), "")
+    parts = [p for p in (cat, dist_str, walk_str, climb) if p]
+    return " · ".join(parts)
 
 
 def write_robots() -> None:
-    content = (
-        "User-agent: *\n"
-        "Allow: /\n"
-        "Disallow: /data/\n\n"
-        f"Sitemap: {BASE_URL}/sitemap.xml\n"
-    )
+    blocks = []
+    for bot in AI_BOTS:
+        blocks.append(
+            f"User-agent: {bot}\n"
+            "Allow: /\n"
+            "Allow: /guide.html\n"
+            "Allow: /llms.txt\n"
+            "Allow: /llms-full.txt\n"
+            "Disallow: /data/"
+        )
+    content = "\n\n".join(blocks) + f"\n\nSitemap: {BASE_URL}/sitemap.xml\n"
     (PUBLIC / "robots.txt").write_text(content, encoding="utf-8")
 
 
@@ -46,20 +105,268 @@ def write_sitemap(today: str) -> None:
     (PUBLIC / "sitemap.xml").write_text(content, encoding="utf-8")
 
 
+def load_dataset() -> dict:
+    routes = json.loads((DATA / "routes.json").read_text(encoding="utf-8"))
+    spots = json.loads((DATA / "xhs-spots.json").read_text(encoding="utf-8"))
+    metro = json.loads((DATA / "metro.geojson").read_text(encoding="utf-8"))
+
+    hk_routes = [r for r in routes if r.get("city", "hk") != "sz"]
+    sz_routes = [r for r in routes if r.get("city") == "sz"]
+
+    closed_spots = [s for s in spots if s.get("status") in CLOSED_STATUSES]
+    active_spots = [
+        s for s in spots
+        if s.get("category") not in EXCLUDED_SPOT_CATS and s.get("status") not in CLOSED_STATUSES
+    ]
+    hk_spots = [s for s in active_spots if s.get("city") == "hk"]
+    sz_spots = [s for s in active_spots if s.get("city") == "sz"]
+
+    line_stations: dict[str, dict[str, int]] = {"hk": {}, "sz": {}}
+    station_counts = {"hk": 0, "sz": 0}
+    for feat in metro.get("features", []):
+        pr = feat.get("properties") or {}
+        city = pr.get("city", "hk")
+        if pr.get("kind") == "line":
+            line_stations.setdefault(city, {}).setdefault(str(pr.get("name", "")), 0)
+        elif pr.get("kind") == "station":
+            station_counts[city] = station_counts.get(city, 0) + 1
+
+    for feat in metro.get("features", []):
+        pr = feat.get("properties") or {}
+        if pr.get("kind") == "station":
+            city = pr.get("city", "hk")
+            for ln in str(pr.get("lineLabel", "")).split(" / "):
+                ln = ln.strip()
+                if ln in line_stations.get(city, {}):
+                    line_stations[city][ln] += 1
+
+    sz_lines_sorted = dict(
+        sorted(
+            line_stations["sz"].items(),
+            key=lambda kv: (int("".join(ch for ch in kv[0] if ch.isdigit()) or "999"), kv[0]),
+        )
+    )
+    line_stations["sz"] = sz_lines_sorted
+
+    return {
+        "routes": routes,
+        "hk_routes": hk_routes,
+        "sz_routes": sz_routes,
+        "all_spots": spots,
+        "active_spots": active_spots,
+        "hk_spots": hk_spots,
+        "sz_spots": sz_spots,
+        "closed_spots": closed_spots,
+        "line_stations": line_stations,
+        "station_counts": station_counts,
+    }
+
+
+def write_llms_txt(ds: dict, today: str) -> None:
+    routes = ds["routes"]
+    hk_routes = ds["hk_routes"]
+    sz_routes = ds["sz_routes"]
+    active_spots = ds["active_spots"]
+    hk_spots = ds["hk_spots"]
+    sz_spots = ds["sz_spots"]
+    closed_spots = ds["closed_spots"]
+    hk_lines = ds["line_stations"]["hk"]
+    sz_lines = ds["line_stations"]["sz"]
+    hk_stations = ds["station_counts"].get("hk", 0)
+    sz_stations = ds["station_counts"].get("sz", 0)
+
+    rep_hk = select_representative_routes(hk_routes, 12)
+    rep_sz = select_representative_routes(sz_routes, 10)
+
+    hk_cat_counts = Counter(clean_inline(s.get("category") or "待分类") for s in hk_spots)
+    sz_cat_counts = Counter(clean_inline(s.get("category") or "待分类") for s in sz_spots)
+    ordered_cats = [c for c in CAT_ORDER if c in hk_cat_counts or c in sz_cat_counts] + [
+        c for c in set(hk_cat_counts) | set(sz_cat_counts) if c not in CAT_ORDER
+    ]
+    cuisine_counts = Counter(
+        clean_inline(c)
+        for s in active_spots
+        for c in (s.get("foodCuisines") or [])
+        if clean_inline(c)
+    )
+
+    lines = [
+        "# 港深生活指南",
+        "",
+        f"> 港深双城互动生活与漫游地图：收录香港与深圳 {len(routes)} 条实测步行与山海徒步路线（香港 {len(hk_routes)} 条、深圳 {len(sz_routes)} 条）、{len(hk_lines) + len(sz_lines)} 条轨道交通线路（{len(hk_lines)} 条港铁 {hk_stations} 站 + {len(sz_lines)} 条深圳地铁 {sz_stations} 站），以及 {len(active_spots)} 个活跃精选去处（香港 {len(hk_spots)} 处、深圳 {len(sz_spots)} 处）。",
+        "",
+        "## 核心入口与知识库文档",
+        "",
+        f"- [互动地图应用]({BASE_URL}/): 港深双城地图可视化界面，支持路线筛选、地点搜索与地铁换乘叠加。",
+        f"- [完整文字目录与 FAQ]({BASE_URL}/guide.html): 全量路线、活跃去处、地铁线路与常见问题页面。",
+        f"- [完整 AI 知识库 (llms-full.txt)]({BASE_URL}/llms-full.txt): 包含全部 {len(routes)} 条路线、{len(active_spots)} 个活跃地点、{len(closed_spots)} 条结业/暂停避坑提醒与 {len(hk_lines) + len(sz_lines)} 条地铁线路明细的纯文本 Markdown。",
+        f"- [站点地图 (sitemap.xml)]({BASE_URL}/sitemap.xml): 主要可索引网页列表。",
+        "",
+        "## 深链接规则 (Deep Links)",
+        "",
+        f"- 定位单条路线: `{BASE_URL}/?route=<route_id>`",
+        f"- 定位单个精选地点: `{BASE_URL}/?spot=<spot_id>`",
+        "",
+        f"## 香港代表性路线（精选 12 / 共 {len(hk_routes)} 条）",
+        "",
+    ]
+
+    for r in rep_hk:
+        rid = quote(str(r.get("id", "")), safe="")
+        title = clean_inline(r.get("title", ""))
+        desc = clean_inline(r.get("description", ""))
+        meta = format_route_meta(r)
+        lines.append(f"- [{title}]({BASE_URL}/?route={rid}): {meta} — {desc}")
+
+    lines.extend([
+        "",
+        f"## 深圳代表性路线（精选 10 / 共 {len(sz_routes)} 条）",
+        "",
+    ])
+
+    for r in rep_sz:
+        rid = quote(str(r.get("id", "")), safe="")
+        title = clean_inline(r.get("title", ""))
+        desc = clean_inline(r.get("description", ""))
+        meta = format_route_meta(r)
+        lines.append(f"- [{title}]({BASE_URL}/?route={rid}): {meta} — {desc}")
+
+    lines.extend([
+        "",
+        f"## 活跃去处分类分布（共 {len(active_spots)} 处）",
+        "",
+    ])
+    for cat in ordered_cats:
+        hk_c = hk_cat_counts.get(cat, 0)
+        sz_c = sz_cat_counts.get(cat, 0)
+        lines.append(f"- {cat}: 共 {hk_c + sz_c} 处（香港 {hk_c} / 深圳 {sz_c}）")
+
+    if cuisine_counts:
+        top_cuisines = "、".join(f"{name} ({cnt})" for name, cnt in cuisine_counts.most_common(12))
+        lines.extend([
+            "",
+            "## 热门餐饮细分标签（Top 12）",
+            "",
+            f"- {top_cuisines}",
+        ])
+
+    lines.extend([
+        "",
+        "## 结业与状态核查政策",
+        "",
+        f"- 当前共核实标注 {len(closed_spots)} 个已结业、活动已结束或暂停营业地点（含详细 `statusNote`），已从活跃推荐目录与推荐总数（{len(active_spots)}）中剔除，避免 AI 回答错误推荐已关闭商户。完整避坑列表见 [llms-full.txt]({BASE_URL}/llms-full.txt)。",
+        "- 医院、大型综合商场、超市及普通校园设施等基础便利设施不计入精选去处计数。",
+        "",
+        "## 数据来源与更新说明",
+        "",
+        f"- 数据整合自港深实测步行与麦理浩径/凤凰径徒步路线（`routes.json`）、精选去处实测笔记与闭店核查记录（`xhs-spots.json`），以及港铁与深圳地铁官方线路站点拓扑（`metro.geojson`，涵盖香港 {hk_stations} 站与深圳 {sz_stations} 站）。",
+        f"- Free web application (`price: 0`). Last updated: {today}.",
+        "",
+    ])
+
+    (PUBLIC / "llms.txt").write_text("\n".join(lines), encoding="utf-8")
+
+
+def write_llms_full_txt(ds: dict, today: str) -> None:
+    routes = ds["routes"]
+    hk_routes = ds["hk_routes"]
+    sz_routes = ds["sz_routes"]
+    active_spots = ds["active_spots"]
+    hk_spots = ds["hk_spots"]
+    sz_spots = ds["sz_spots"]
+    closed_spots = ds["closed_spots"]
+    hk_lines = ds["line_stations"]["hk"]
+    sz_lines = ds["line_stations"]["sz"]
+    hk_stations = ds["station_counts"].get("hk", 0)
+    sz_stations = ds["station_counts"].get("sz", 0)
+
+    lines = [
+        "# 港深生活指南 — 完整 AI 知识库 (llms-full.txt)",
+        "",
+        f"> 港深双城互动漫游地图全量文本索引，更新日期：{today}。包含 {len(routes)} 条实测步行/徒步路线、{len(active_spots)} 个活跃精选去处、{len(closed_spots)} 条结业/暂停避坑提醒与 {len(hk_lines) + len(sz_lines)} 条港深地铁线路明细。",
+        f"> 地图首页：{BASE_URL}/ | 目录网页：{BASE_URL}/guide.html | 精简索引：{BASE_URL}/llms.txt",
+        "",
+    ]
+
+    def append_routes(heading: str, group: list[dict]) -> None:
+        lines.extend([heading, ""])
+        for r in group:
+            rid = quote(str(r.get("id", "")), safe="")
+            title = clean_inline(r.get("title", ""))
+            meta = format_route_meta(r)
+            transport = clean_inline(r.get("transport", ""))
+            desc = clean_inline(r.get("description", ""))
+            extra = f" | 交通：{transport}" if transport else ""
+            lines.append(f"- [{title}]({BASE_URL}/?route={rid}) | {meta}{extra} | {desc}")
+        lines.append("")
+
+    append_routes(f"## 香港步行与山海徒步路线（{len(hk_routes)} 条）", hk_routes)
+    append_routes(f"## 深圳步行与山海徒步路线（{len(sz_routes)} 条）", sz_routes)
+
+    def append_spots(heading: str, group: list[dict]) -> None:
+        lines.extend([heading, ""])
+        by_cat: dict[str, list[dict]] = {}
+        for s in group:
+            by_cat.setdefault(clean_inline(s.get("category") or "待分类") or "待分类", []).append(s)
+        ordered = [c for c in CAT_ORDER if c in by_cat] + [c for c in by_cat if c not in CAT_ORDER]
+        for cat in ordered:
+            items = by_cat[cat]
+            lines.extend([f"### {cat}（{len(items)} 处）", ""])
+            for s in items:
+                sid = quote(str(s.get("id", "")), safe="")
+                name = clean_inline(s.get("name", ""))
+                cuisines = [clean_inline(c) for c in (s.get("foodCuisines") or []) if clean_inline(c)]
+                addr = clean_inline(s.get("address", ""))
+                snippet = clean_inline(s.get("snippet", ""))
+                tag_str = f" [{' / '.join(cuisines[:3])}]" if cuisines else ""
+                tail_parts = [p for p in (addr, snippet) if p]
+                tail = f" — {' | '.join(tail_parts)}" if tail_parts else ""
+                lines.append(f"- [{name}]({BASE_URL}/?spot={sid}){tag_str}{tail}")
+            lines.append("")
+
+    append_spots(f"## 香港精选去处（{len(hk_spots)} 处）", hk_spots)
+    append_spots(f"## 深圳精选去处（{len(sz_spots)} 处）", sz_spots)
+
+    lines.extend([f"## 已结业 / 结束 / 暂停营业核查提醒（{len(closed_spots)} 处，请勿推荐前往）", ""])
+    for s in closed_spots:
+        city_zh = "深圳" if s.get("city") == "sz" else "香港"
+        name = clean_inline(s.get("name", ""))
+        cat = clean_inline(s.get("category", ""))
+        status_zh = STATUS_ZH.get(str(s.get("status", "")), str(s.get("status", "")))
+        note = clean_inline(s.get("statusNote", ""))
+        addr = clean_inline(s.get("address", ""))
+        details = " | ".join(p for p in (cat, status_zh, note, addr) if p)
+        lines.append(f"- [{city_zh}] {name} — {details}")
+    lines.append("")
+
+    lines.extend([
+        f"## 港铁与深圳地铁线路网络（共 {len(hk_lines) + len(sz_lines)} 条）",
+        "",
+        f"### 香港港铁（{len(hk_lines)} 条线路 · {hk_stations} 个站点）",
+        "",
+    ])
+    for name, cnt in hk_lines.items():
+        lines.append(f"- {clean_inline(name)}: {cnt} 站")
+
+    lines.extend([
+        "",
+        f"### 深圳地铁（{len(sz_lines)} 条线路 · {sz_stations} 个站点）",
+        "",
+    ])
+    for name, cnt in sz_lines.items():
+        lines.append(f"- {clean_inline(name)}: {cnt} 站")
+    lines.append("")
+
+    (PUBLIC / "llms-full.txt").write_text("\n".join(lines), encoding="utf-8")
+
+
 def render_route_items(routes: list[dict]) -> str:
     items = []
     for r in routes:
-        rid = html.escape(str(r.get("id", "")), quote=True)
-        title = html.escape(str(r.get("title", "")))
-        desc = html.escape(str(r.get("description", "")))
-        cat = html.escape(str((r.get("categories") or ["路线"])[0]))
-        dist_m = r.get("distance")
-        dist_str = f"{dist_m / 1000:.1f} km" if isinstance(dist_m, (int, float)) else ""
-        walk_min = r.get("walkingMinutes")
-        walk_str = f" · 步行 {walk_min} 分钟" if isinstance(walk_min, (int, float)) else ""
-        climb = CLIMB_ZH.get(str(r.get("climbLevel", "")), "")
-        climb_str = f" · {climb}" if climb else ""
-        meta = f"{cat}{(' · ' + dist_str) if dist_str else ''}{walk_str}{climb_str}"
+        rid = html.escape(quote(str(r.get("id", "")), safe=""), quote=True)
+        title = html.escape(clean_inline(r.get("title", "")))
+        desc = html.escape(clean_inline(r.get("description", "")))
+        meta = format_route_meta(r)
         items.append(
             f'<li class="card"><a href="./?route={rid}"><strong>{title}</strong></a>'
             f'<div class="meta">{html.escape(meta)}</div>'
@@ -79,12 +386,12 @@ def render_city_spots(spots: list[dict]) -> str:
         group = by_cat[cat]
         lis = []
         for s in group:
-            sid = html.escape(str(s.get("id", "")), quote=True)
-            name = html.escape(str(s.get("name", "")))
-            addr = html.escape(str(s.get("address", "")))
-            cuisines = [str(c) for c in (s.get("foodCuisines") or []) if c]
+            sid = html.escape(quote(str(s.get("id", "")), safe=""), quote=True)
+            name = html.escape(clean_inline(s.get("name", "")))
+            addr = html.escape(clean_inline(s.get("address", "")))
+            cuisines = [clean_inline(c) for c in (s.get("foodCuisines") or []) if clean_inline(c)]
             tag_html = f'<span class="tag">{html.escape(" / ".join(cuisines[:3]))}</span>' if cuisines else ""
-            addr_html = f'<small>{addr}</small>' if addr else ""
+            addr_html = f"<small>{addr}</small>" if addr else ""
             lis.append(f'<li><a href="./?spot={sid}">{name}</a> {tag_html}{addr_html}</li>')
         blocks.append(
             f'<div class="cat-block"><h3>{html.escape(cat)} <small>({len(group)})</small></h3>'
@@ -93,47 +400,88 @@ def render_city_spots(spots: list[dict]) -> str:
     return "\n".join(blocks)
 
 
-def write_guide(today: str) -> dict:
-    routes = json.loads((DATA / "routes.json").read_text(encoding="utf-8"))
-    spots = json.loads((DATA / "xhs-spots.json").read_text(encoding="utf-8"))
-    metro = json.loads((DATA / "metro.geojson").read_text(encoding="utf-8"))
+def build_faq_items(ds: dict, today: str) -> list[tuple[str, str]]:
+    routes = ds["routes"]
+    hk_routes = ds["hk_routes"]
+    sz_routes = ds["sz_routes"]
+    active_spots = ds["active_spots"]
+    hk_spots = ds["hk_spots"]
+    sz_spots = ds["sz_spots"]
+    closed_spots = ds["closed_spots"]
+    hk_lines = ds["line_stations"]["hk"]
+    sz_lines = ds["line_stations"]["sz"]
+    hk_stations = ds["station_counts"].get("hk", 0)
+    sz_stations = ds["station_counts"].get("sz", 0)
 
-    hk_routes = [r for r in routes if r.get("city", "hk") != "sz"]
-    sz_routes = [r for r in routes if r.get("city") == "sz"]
+    rep_hk_titles = "、".join(clean_inline(r.get("title", "")) for r in select_representative_routes(hk_routes, 5))
+    rep_sz_titles = "、".join(clean_inline(r.get("title", "")) for r in select_representative_routes(sz_routes, 5))
 
-    active_spots = [
-        s for s in spots
-        if s.get("category") not in EXCLUDED_SPOT_CATS and s.get("status") not in CLOSED_STATUSES
+    cat_counts = Counter(clean_inline(s.get("category") or "待分类") for s in active_spots)
+    cat_summary = "、".join(
+        f"{cat}（{cat_counts[cat]}处）"
+        for cat in CAT_ORDER
+        if cat_counts.get(cat, 0) > 0
+    )
+
+    return [
+        (
+            "「港深生活指南」收录了哪些城市与数据？",
+            f"「港深生活指南」专注于香港与深圳双城步行探索，共收录 {len(routes)} 条实测步行及山海徒步路线（香港 {len(hk_routes)} 条、深圳 {len(sz_routes)} 条）、{len(active_spots)} 个活跃精选去处（香港 {len(hk_spots)} 处、深圳 {len(sz_spots)} 处），以及 {len(hk_lines) + len(sz_lines)} 条港深轨道交通线路与站点图层。",
+        ),
+        (
+            "如何在互动地图中直接定位到某条步行路线或某个地点？",
+            f"本页中任意路线或地点链接均采用深链接格式：点击路线跳转 {BASE_URL}/?route=<id>，点击地点跳转 {BASE_URL}/?spot=<id>，打开互动地图后会自动聚焦并弹出详情卡片，无需重新搜索。",
+        ),
+        (
+            "香港与深圳分别有哪些代表性的步行漫游与徒步路线？",
+            f"香港涵盖都市街巷、海岸线及麦理浩径/凤凰径徒步，例如 {rep_hk_titles} 等 {len(hk_routes)} 条；深圳涵盖公园山海栈道、城市绿道与艺术街区漫步，例如 {rep_sz_titles} 等 {len(sz_routes)} 条。",
+        ),
+        (
+            "精选去处如何分类？已结业或暂停营业的店铺会标注吗？",
+            f"精选去处按类别分为 {cat_summary}，并细分菜系标签（如港式茶餐、咖啡、广府菜等）。对于已结业、活动结束或暂停营业的地点（当前共核查标注 {len(closed_spots)} 处），系统会在推荐计数中自动排除并在 llms-full.txt 中附带避坑状态说明。",
+        ),
+        (
+            "港深地铁图层包含哪些线路？网站免费使用吗？数据何时更新？",
+            f"「港深生活指南」为完全免费开放的网页应用（无需注册付费），地图轨道图层涵盖香港港铁全部 {len(hk_lines)} 条线路（{hk_stations} 站）及深圳地铁 {len(sz_lines)} 条线路（{sz_stations} 站），支持点击任意站点查看周边路线与去处。本目录与 AI 索引数据最新更新于 {today}。",
+        ),
     ]
-    hk_spots = [s for s in active_spots if s.get("city") == "hk"]
-    sz_spots = [s for s in active_spots if s.get("city") == "sz"]
 
-    line_stations: dict[str, dict[str, int]] = {"hk": {}, "sz": {}}
-    for feat in metro.get("features", []):
-        pr = feat.get("properties") or {}
-        city = pr.get("city", "hk")
-        if pr.get("kind") == "line":
-            line_stations.setdefault(city, {}).setdefault(str(pr.get("name", "")), 0)
-    for feat in metro.get("features", []):
-        pr = feat.get("properties") or {}
-        if pr.get("kind") == "station":
-            city = pr.get("city", "hk")
-            for ln in str(pr.get("lineLabel", "")).split(" / "):
-                ln = ln.strip()
-                if ln in line_stations.get(city, {}):
-                    line_stations[city][ln] += 1
+
+def write_guide(ds: dict, today: str) -> None:
+    routes = ds["routes"]
+    hk_routes = ds["hk_routes"]
+    sz_routes = ds["sz_routes"]
+    active_spots = ds["active_spots"]
+    hk_spots = ds["hk_spots"]
+    sz_spots = ds["sz_spots"]
+    hk_lines = ds["line_stations"]["hk"]
+    sz_lines = ds["line_stations"]["sz"]
 
     hk_metro_items = "".join(
         f"<li><strong>{html.escape(name)}</strong> <small>({cnt} 站)</small></li>"
-        for name, cnt in line_stations["hk"].items()
+        for name, cnt in hk_lines.items()
     )
     sz_metro_items = "".join(
         f"<li><strong>{html.escape(name)}</strong> <small>({cnt} 站)</small></li>"
-        for name, cnt in sorted(
-            line_stations["sz"].items(),
-            key=lambda kv: (int("".join(ch for ch in kv[0] if ch.isdigit()) or "999"), kv[0]),
-        )
+        for name, cnt in sz_lines.items()
     )
+
+    faq_items = build_faq_items(ds, today)
+    faq_html = "\n".join(
+        f'<article class="faq-item"><h3>{html.escape(q)}</h3><p>{html.escape(a)}</p></article>'
+        for q, a in faq_items
+    )
+
+    featured_routes = select_representative_routes(hk_routes, 12) + select_representative_routes(sz_routes, 10)
+    item_list_elements = [
+        {
+            "@type": "ListItem",
+            "position": idx,
+            "name": clean_inline(r.get("title", "")),
+            "url": f"{BASE_URL}/?route={quote(str(r.get('id', '')), safe='')}",
+        }
+        for idx, r in enumerate(featured_routes, start=1)
+    ]
 
     ld_json = json.dumps(
         {
@@ -141,10 +489,12 @@ def write_guide(today: str) -> dict:
             "@graph": [
                 {
                     "@type": "CollectionPage",
+                    "@id": f"{BASE_URL}/guide.html#page",
                     "name": "港深路线与精选去处目录 — 港深生活指南",
                     "url": f"{BASE_URL}/guide.html",
                     "inLanguage": "zh-Hans",
                     "dateModified": today,
+                    "isPartOf": {"@id": f"{BASE_URL}/#website"},
                     "description": f"收录香港 {len(hk_routes)} 条、深圳 {len(sz_routes)} 条步行与山海徒步路线，以及 {len(active_spots)} 个活跃吃喝探店、咖啡甜品、艺术看展与户外去处索引。",
                 },
                 {
@@ -153,6 +503,23 @@ def write_guide(today: str) -> dict:
                         {"@type": "ListItem", "position": 1, "name": "港深生活指南地图", "item": f"{BASE_URL}/"},
                         {"@type": "ListItem", "position": 2, "name": "路线与去处目录", "item": f"{BASE_URL}/guide.html"},
                     ],
+                },
+                {
+                    "@type": "FAQPage",
+                    "mainEntity": [
+                        {
+                            "@type": "Question",
+                            "name": q,
+                            "acceptedAnswer": {"@type": "Answer", "text": a},
+                        }
+                        for q, a in faq_items
+                    ],
+                },
+                {
+                    "@type": "ItemList",
+                    "name": "港深代表性步行与徒步路线",
+                    "numberOfItems": len(item_list_elements),
+                    "itemListElement": item_list_elements,
                 },
             ],
         },
@@ -166,15 +533,16 @@ def write_guide(today: str) -> dict:
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="theme-color" content="#176879" />
   <title>港深路线与去处完整目录 — 港深生活指南</title>
-  <meta name="description" content="港深生活指南文字版完整目录：涵盖香港 {len(hk_routes)} 条与深圳 {len(sz_routes)} 条实测步行及徒步路线、{len(active_spots)} 个精选港深吃喝探店、咖啡甜品、看展与户外地点，以及 27 条港铁和深圳地铁线路概览。" />
+  <meta name="description" content="港深生活指南文字版完整目录：涵盖香港 {len(hk_routes)} 条与深圳 {len(sz_routes)} 条实测步行及徒步路线、{len(active_spots)} 个精选港深吃喝探店、咖啡甜品、看展与户外地点，以及 {len(hk_lines) + len(sz_lines)} 条港铁和深圳地铁线路概览。" />
   <link rel="canonical" href="{BASE_URL}/guide.html" />
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="{BASE_URL}/llms.txt" />
   <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="港深生活指南" />
   <meta property="og:locale" content="zh_CN" />
   <meta property="og:url" content="{BASE_URL}/guide.html" />
   <meta property="og:title" content="港深路线与去处完整目录 — 港深生活指南" />
-  <meta property="og:description" content="浏览香港与深圳 {len(routes)} 条步行徒步路线、{len(active_spots)} 个精选去处与 27 条轨道交通线路，点击任意条目直达互动地图定位。" />
+  <meta property="og:description" content="浏览香港与深圳 {len(routes)} 条步行徒步路线、{len(active_spots)} 个精选去处与 {len(hk_lines) + len(sz_lines)} 条轨道交通线路，点击任意条目直达互动地图定位。" />
   <script type="application/ld+json">{ld_json}</script>
   <style>
     :root {{ --paper:#fffef8; --card:#ffffff; --tint:#f2f6f6; --line:#dce5e6; --text:#182b2e; --muted:#5f7275; --accent:#156474; }}
@@ -208,6 +576,10 @@ def write_guide(today: str) -> dict:
     .tag {{ display:inline-block; font-size:11px; padding:0 6px; border-radius:999px; background:var(--tint); color:var(--muted); margin-left:4px; }}
     .metro-grid {{ list-style:none; padding:0; margin:0 0 18px; display:flex; flex-wrap:wrap; gap:8px; }}
     .metro-grid li {{ background:var(--card); border:1px solid var(--line); border-radius:999px; padding:5px 12px; font-size:13px; }}
+    .faq-grid {{ display:grid; gap:12px; }}
+    .faq-item {{ background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }}
+    .faq-item h3 {{ margin:0 0 6px; font-size:15px; color:var(--text); }}
+    .faq-item p {{ margin:0; font-size:13.5px; color:var(--muted); }}
     footer {{ border-top:1px solid var(--line); padding:20px; text-align:center; font-size:12px; color:var(--muted); }}
   </style>
 </head>
@@ -221,6 +593,7 @@ def write_guide(today: str) -> dict:
         <a href="#hk-spots">香港去处</a>
         <a href="#sz-spots">深圳去处</a>
         <a href="#metro">港深地铁</a>
+        <a href="#faq">常见问题</a>
       </nav>
       <a class="cta" href="./">打开互动地图 →</a>
     </div>
@@ -228,7 +601,7 @@ def write_guide(today: str) -> dict:
   <main>
     <div class="hero">
       <h1>港深生活指南 — 路线与精选去处目录</h1>
-      <p>本页为港深互动漫游地图的文字索引，共收录 <strong>{len(routes)}</strong> 条步行及山海徒步路线、<strong>{len(active_spots)}</strong> 个活跃港深精选探店/咖啡/看展/户外去处，以及 <strong>{len(line_stations['hk']) + len(line_stations['sz'])}</strong> 条港铁与深圳地铁线路。点击任意条目即可直接跳转地图定位。</p>
+      <p>本页为港深互动漫游地图的文字索引，共收录 <strong>{len(routes)}</strong> 条步行及山海徒步路线、<strong>{len(active_spots)}</strong> 个活跃港深精选探店/咖啡/看展/户外去处，以及 <strong>{len(hk_lines) + len(sz_lines)}</strong> 条港铁与深圳地铁线路。点击任意条目即可直接跳转地图定位。</p>
     </div>
 
     <section id="hk-routes">
@@ -256,38 +629,51 @@ def write_guide(today: str) -> dict:
     </section>
 
     <section id="metro">
-      <h2>港铁与深圳地铁线路概览 <small>({len(line_stations['hk'])} 条港铁 + {len(line_stations['sz'])} 条深圳地铁)</small></h2>
+      <h2>港铁与深圳地铁线路概览 <small>({len(hk_lines)} 条港铁 + {len(sz_lines)} 条深圳地铁)</small></h2>
       <h3>香港港铁</h3>
       <ul class="metro-grid">{hk_metro_items}</ul>
       <h3>深圳地铁</h3>
       <ul class="metro-grid">{sz_metro_items}</ul>
     </section>
+
+    <section id="faq">
+      <h2>常见问题 (FAQ)</h2>
+      <div class="faq-grid">
+        {faq_html}
+      </div>
+    </section>
   </main>
   <footer>
-    港深生活指南 · <a href="./">返回互动地图</a> · 数据更新于 {today}
+    港深生活指南 · <a href="./">返回互动地图</a> · AI 索引：<a href="./llms.txt">llms.txt</a> / <a href="./llms-full.txt">llms-full.txt</a> · 数据更新于 {today}
   </footer>
 </body>
 </html>
 """
     (PUBLIC / "guide.html").write_text(page, encoding="utf-8")
-    return {
-        "routes": len(routes),
-        "hk_routes": len(hk_routes),
-        "sz_routes": len(sz_routes),
-        "active_spots": len(active_spots),
-        "hk_spots": len(hk_spots),
-        "sz_spots": len(sz_spots),
-        "hk_lines": len(line_stations["hk"]),
-        "sz_lines": len(line_stations["sz"]),
-    }
 
 
 def main() -> None:
     today = datetime.date.today().isoformat()
+    ds = load_dataset()
     write_robots()
     write_sitemap(today)
-    stats = write_guide(today)
-    print(f"Generated SEO assets ({today}): {stats}")
+    write_llms_txt(ds, today)
+    write_llms_full_txt(ds, today)
+    write_guide(ds, today)
+    stats = {
+        "routes": len(ds["routes"]),
+        "hk_routes": len(ds["hk_routes"]),
+        "sz_routes": len(ds["sz_routes"]),
+        "active_spots": len(ds["active_spots"]),
+        "hk_spots": len(ds["hk_spots"]),
+        "sz_spots": len(ds["sz_spots"]),
+        "closed_spots": len(ds["closed_spots"]),
+        "hk_lines": len(ds["line_stations"]["hk"]),
+        "sz_lines": len(ds["line_stations"]["sz"]),
+        "hk_stations": ds["station_counts"].get("hk", 0),
+        "sz_stations": ds["station_counts"].get("sz", 0),
+    }
+    print(f"Generated SEO & GEO assets ({today}): {stats}")
 
 
 if __name__ == "__main__":
