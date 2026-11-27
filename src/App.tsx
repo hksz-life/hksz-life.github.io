@@ -1,7 +1,7 @@
 import {type ComponentType,useEffect,useMemo,useRef,useState} from 'react';
 import type {Map} from 'maplibre-gl';
 import type {FeatureCollection} from 'geojson';
-import {Search,Sun,Moon,Heart,Compass,ArrowLeft,X,ArrowUpRight,MapPin,Check,ChevronRight,ChevronDown,TrainFront,Clock,Maximize2,Route as RouteIcon,LocateFixed,Stamp,AlertTriangle} from 'lucide-react';
+import {Search,Sun,Moon,Heart,Compass,ArrowLeft,X,ArrowUpRight,MapPin,Check,ChevronRight,ChevronDown,TrainFront,Clock,Maximize2,Route as RouteIcon,LocateFixed,Stamp,AlertTriangle,BookOpen} from 'lucide-react';
 import MapView from './MapView';
 import PlacePhoto from './PlacePhoto';
 import {TransportDetails} from './Transport';
@@ -74,6 +74,10 @@ export default function App(){
  const mountedRef=useRef(true);
  const routesReqRef=useRef<Promise<void>|null>(null);
  const metroReqRef=useRef<Promise<void>|null>(null);
+ const deepLinkRef=useRef<{route:string;spot:string}>((()=>{
+  const p=new URLSearchParams(window.location.search);
+  return {route:p.get('route')??'',spot:p.get('spot')??''};
+ })());
 
  function fetchJson<T>(file:string,fallback?:T):Promise<T>{
   return fetch(`${import.meta.env.BASE_URL}data/${file}`).then(r=>{
@@ -129,6 +133,24 @@ export default function App(){
  useEffect(()=>{
   if(showMetro||openMenu==='metro')ensureMetroLoaded();
  },[showMetro,openMenu]);
+
+ useEffect(()=>{
+  if(deepLinkRef.current.route)ensureRoutesLoaded();
+ },[]);
+ useEffect(()=>{
+  const rid=deepLinkRef.current.route;
+  if(!rid||!routeBundle)return;
+  deepLinkRef.current.route='';
+  const match=routeBundle.routes.find(r=>r.id===rid);
+  if(match)selectRoute(match);
+ },[routeBundle]);
+ useEffect(()=>{
+  const sid=deepLinkRef.current.spot;
+  if(!sid||!spotsLoaded)return;
+  deepLinkRef.current.spot='';
+  const match=xhsSpots.find(s=>s.id===sid);
+  if(match)selectXhs(match);
+ },[spotsLoaded,xhsSpots]);
 
  useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light';},[dark]);
  useEffect(()=>{document.querySelector('.panel-content')?.scrollTo(0,0);},[view,routeId,placeId,xhsNoteId]);
@@ -639,6 +661,7 @@ export default function App(){
     </div>
 
     <div className="topbar-tools" role="group" aria-label="快捷工具">
+     <a className="icon-button" href="./guide.html" aria-label="港深文字目录" title="港深文字目录"><BookOpen size={15}/></a>
      <button className={`icon-button ${view==='saved'?'active':''}`} aria-label="收藏与足迹" title="收藏与足迹" aria-pressed={view==='saved'} onClick={()=>{if(view==='saved')close();else{close();setView('saved');}}}><Heart size={15} fill={view==='saved'?'currentColor':'none'}/></button>
      <button className="icon-button" aria-label="查看港深全域" title="查看港深全域" onClick={()=>{close();map.current?.fitBounds(HKSZ_BOUNDS,{padding:50,duration:800});}}><LocateFixed size={15}/></button>
      <button className="icon-button" aria-label={dark?'切换浅色地图':'切换深色地图'} title={dark?'浅色底图':'深色底图'} onClick={()=>setDark(!dark)}>{dark?<Sun size={15}/>:<Moon size={15}/>}</button>
