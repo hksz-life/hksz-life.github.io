@@ -241,7 +241,7 @@ def write_llms_txt(ds: dict, today: str) -> None:
         sz_c = sz_cat_counts.get(cat, 0)
         lines.append(f"- {cat}: 共 {hk_c + sz_c} 处（香港 {hk_c} / 深圳 {sz_c}）")
 
-    if cuisine_counts:
+    if sum(cuisine_counts.values()) >= 3:
         top_cuisines = "、".join(f"{name} ({cnt})" for name, cnt in cuisine_counts.most_common(12))
         lines.extend([
             "",
@@ -254,7 +254,15 @@ def write_llms_txt(ds: dict, today: str) -> None:
         "",
         "## 结业与状态核查政策",
         "",
-        f"- 当前共核实标注 {len(closed_spots)} 个已结业、活动已结束或暂停营业地点（含详细 `statusNote`），已从活跃推荐目录与推荐总数（{len(active_spots)}）中剔除，避免 AI 回答错误推荐已关闭商户。完整避坑列表见 [llms-full.txt]({BASE_URL}/llms-full.txt)。",
+        *(
+            [
+                f"- 当前共核实标注 {len(closed_spots)} 个已结业、活动已结束或暂停营业地点（含详细 `statusNote`），已从活跃推荐目录与推荐总数（{len(active_spots)}）中剔除，避免 AI 回答错误推荐已关闭商户。完整避坑列表见 [llms-full.txt]({BASE_URL}/llms-full.txt)。"
+            ]
+            if closed_spots
+            else [
+                "- 定期核查地点开放状态；若发现已结业、活动结束或暂停营业地点，会从活跃推荐目录中剔除并附带状态说明。"
+            ]
+        ),
         "- 医院、大型综合商场、超市及普通校园设施等基础便利设施不计入精选去处计数。",
         "",
         "## 数据来源与更新说明",
@@ -327,17 +335,18 @@ def write_llms_full_txt(ds: dict, today: str) -> None:
     append_spots(f"## 香港精选去处（{len(hk_spots)} 处）", hk_spots)
     append_spots(f"## 深圳精选去处（{len(sz_spots)} 处）", sz_spots)
 
-    lines.extend([f"## 已结业 / 结束 / 暂停营业核查提醒（{len(closed_spots)} 处，请勿推荐前往）", ""])
-    for s in closed_spots:
-        city_zh = "深圳" if s.get("city") == "sz" else "香港"
-        name = clean_inline(s.get("name", ""))
-        cat = clean_inline(s.get("category", ""))
-        status_zh = STATUS_ZH.get(str(s.get("status", "")), str(s.get("status", "")))
-        note = clean_inline(s.get("statusNote", ""))
-        addr = clean_inline(s.get("address", ""))
-        details = " | ".join(p for p in (cat, status_zh, note, addr) if p)
-        lines.append(f"- [{city_zh}] {name} — {details}")
-    lines.append("")
+    if closed_spots:
+        lines.extend([f"## 已结业 / 结束 / 暂停营业核查提醒（{len(closed_spots)} 处，请勿推荐前往）", ""])
+        for s in closed_spots:
+            city_zh = "深圳" if s.get("city") == "sz" else "香港"
+            name = clean_inline(s.get("name", ""))
+            cat = clean_inline(s.get("category", ""))
+            status_zh = STATUS_ZH.get(str(s.get("status", "")), str(s.get("status", "")))
+            note = clean_inline(s.get("statusNote", ""))
+            addr = clean_inline(s.get("address", ""))
+            details = " | ".join(p for p in (cat, status_zh, note, addr) if p)
+            lines.append(f"- [{city_zh}] {name} — {details}")
+        lines.append("")
 
     lines.extend([
         f"## 港铁与深圳地铁线路网络（共 {len(hk_lines) + len(sz_lines)} 条）",
@@ -438,7 +447,12 @@ def build_faq_items(ds: dict, today: str) -> list[tuple[str, str]]:
         ),
         (
             "精选去处如何分类？已结业或暂停营业的店铺会标注吗？",
-            f"精选去处按类别分为 {cat_summary}，并细分菜系标签（如港式茶餐、咖啡、广府菜等）。对于已结业、活动结束或暂停营业的地点（当前共核查标注 {len(closed_spots)} 处），系统会在推荐计数中自动排除并在 llms-full.txt 中附带避坑状态说明。",
+            f"精选去处按类别分为 {cat_summary}。对于已结业、活动结束或暂停营业的地点"
+            + (
+                f"（当前共核查标注 {len(closed_spots)} 处），系统会在推荐计数中自动排除并在 llms-full.txt 中附带避坑状态说明。"
+                if closed_spots
+                else "，系统会在核查后自动从推荐计数中排除并附带状态说明。"
+            ),
         ),
         (
             "港深地铁图层包含哪些线路？网站免费使用吗？数据何时更新？",
@@ -495,7 +509,7 @@ def write_guide(ds: dict, today: str) -> None:
                     "inLanguage": "zh-Hans",
                     "dateModified": today,
                     "isPartOf": {"@id": f"{BASE_URL}/#website"},
-                    "description": f"收录香港 {len(hk_routes)} 条、深圳 {len(sz_routes)} 条步行与山海徒步路线，以及 {len(active_spots)} 个活跃吃喝探店、咖啡甜品、艺术看展与户外去处索引。",
+                    "description": f"收录香港 {len(hk_routes)} 条、深圳 {len(sz_routes)} 条步行与山海徒步路线，以及 {len(active_spots)} 个活跃艺术看展、户外自然、机位拍照与城市探索去处索引。",
                 },
                 {
                     "@type": "BreadcrumbList",
@@ -533,7 +547,7 @@ def write_guide(ds: dict, today: str) -> None:
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="theme-color" content="#176879" />
   <title>港深路线与去处完整目录 — 港深生活指南</title>
-  <meta name="description" content="港深生活指南文字版完整目录：涵盖香港 {len(hk_routes)} 条与深圳 {len(sz_routes)} 条实测步行及徒步路线、{len(active_spots)} 个精选港深吃喝探店、咖啡甜品、看展与户外地点，以及 {len(hk_lines) + len(sz_lines)} 条港铁和深圳地铁线路概览。" />
+  <meta name="description" content="港深生活指南文字版完整目录：涵盖香港 {len(hk_routes)} 条与深圳 {len(sz_routes)} 条实测步行及徒步路线、{len(active_spots)} 个精选港深艺术看展、户外自然、机位拍照与城市探索地点，以及 {len(hk_lines) + len(sz_lines)} 条港铁和深圳地铁线路概览。" />
   <link rel="canonical" href="{BASE_URL}/guide.html" />
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="{BASE_URL}/llms.txt" />
   <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
@@ -601,7 +615,7 @@ def write_guide(ds: dict, today: str) -> None:
   <main>
     <div class="hero">
       <h1>港深生活指南 — 路线与精选去处目录</h1>
-      <p>本页为港深互动漫游地图的文字索引，共收录 <strong>{len(routes)}</strong> 条步行及山海徒步路线、<strong>{len(active_spots)}</strong> 个活跃港深精选探店/咖啡/看展/户外去处，以及 <strong>{len(hk_lines) + len(sz_lines)}</strong> 条港铁与深圳地铁线路。点击任意条目即可直接跳转地图定位。</p>
+      <p>本页为港深互动漫游地图的文字索引，共收录 <strong>{len(routes)}</strong> 条步行及山海徒步路线、<strong>{len(active_spots)}</strong> 个活跃港深精选艺术看展/户外/机位与城市漫游去处，以及 <strong>{len(hk_lines) + len(sz_lines)}</strong> 条港铁与深圳地铁线路。点击任意条目即可直接跳转地图定位。</p>
     </div>
 
     <section id="hk-routes">
