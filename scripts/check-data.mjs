@@ -36,7 +36,7 @@ console.log(`${areas.length} areas, ${places.length} places, ${audit.length} com
 const photos=places.filter(p=>p.photo);let camVerified=0;
 for(const p of photos){const f=p.photo;assert(f.url.startsWith('https://thumb.wikimedia.org/')||f.url.startsWith('https://upload.wikimedia.org/'));assert(f.sourceUrl.startsWith('https://commons.wikimedia.org/'));assert(f.author&&f.caption&&f.width>0&&f.height>0);assert(f.licenseUrl.startsWith('https://creativecommons.org/'));assert(f.checkedAt);if(f.locationKind==='camera-verified'){camVerified++;assert(Array.isArray(f.cameraCoordinates)&&f.cameraCoordinates.length===2);assert(inCityBounds(f.cameraCoordinates,p.city),`${p.id}: camera coords out of city bounds`);assert(distance(p.coordinates,f.cameraCoordinates)<=350,`${p.id}: camera too far`);}}
 console.log(`${photos.length} sourced photos (${camVerified} camera-verified EXIF GPS) with attribution, licenses and locations.`);
-const xhs=read('xhs-spots.json');assert(Array.isArray(xhs)&&xhs.length>0,'xhs-spots.json empty');
+const xhs=read('xhs-spots.json');assert(Array.isArray(xhs),'xhs-spots.json must be an array');
 for(const s of xhs){assert(s.id&&s.name&&['hk','sz'].includes(s.city)&&inCityBounds(s.coordinates,s.city),`invalid xhs spot ${s.id}`);}
 console.log(`${xhs.length} XHS curated spots (${xhs.filter(s=>s.city==='hk').length} HK, ${xhs.filter(s=>s.city==='sz').length} SZ) passed.`);
 

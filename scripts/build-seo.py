@@ -190,22 +190,32 @@ def write_llms_txt(ds: dict, today: str) -> None:
         if clean_inline(c)
     )
 
+    spots_clause = (
+        f"，以及 {len(active_spots)} 个活跃精选去处（香港 {len(hk_spots)} 处、深圳 {len(sz_spots)} 处）"
+        if active_spots
+        else ""
+    )
+    full_spots_clause = (
+        f"、{len(active_spots)} 个活跃地点" + (f"、{len(closed_spots)} 条结业/暂停避坑提醒" if closed_spots else "")
+        if active_spots
+        else ""
+    )
     lines = [
         "# 港深生活指南",
         "",
-        f"> 港深双城互动生活与漫游地图：收录香港与深圳 {len(routes)} 条实测步行与山海徒步路线（香港 {len(hk_routes)} 条、深圳 {len(sz_routes)} 条）、{len(hk_lines) + len(sz_lines)} 条轨道交通线路（{len(hk_lines)} 条港铁 {hk_stations} 站 + {len(sz_lines)} 条深圳地铁 {sz_stations} 站），以及 {len(active_spots)} 个活跃精选去处（香港 {len(hk_spots)} 处、深圳 {len(sz_spots)} 处）。",
+        f"> 港深双城互动漫游地图：收录香港与深圳 {len(routes)} 条实测步行与山海徒步路线（香港 {len(hk_routes)} 条、深圳 {len(sz_routes)} 条）及 {len(hk_lines) + len(sz_lines)} 条轨道交通线路（{len(hk_lines)} 条港铁 {hk_stations} 站 + {len(sz_lines)} 条深圳地铁 {sz_stations} 站）{spots_clause}。",
         "",
         "## 核心入口与知识库文档",
         "",
-        f"- [互动地图应用]({BASE_URL}/): 港深双城地图可视化界面，支持路线筛选、地点搜索与地铁换乘叠加。",
-        f"- [完整文字目录与 FAQ]({BASE_URL}/guide.html): 全量路线、活跃去处、地铁线路与常见问题页面。",
-        f"- [完整 AI 知识库 (llms-full.txt)]({BASE_URL}/llms-full.txt): 包含全部 {len(routes)} 条路线、{len(active_spots)} 个活跃地点、{len(closed_spots)} 条结业/暂停避坑提醒与 {len(hk_lines) + len(sz_lines)} 条地铁线路明细的纯文本 Markdown。",
+        f"- [互动地图应用]({BASE_URL}/): 港深双城地图可视化界面，支持路线筛选、站点搜索与地铁换乘叠加。",
+        f"- [完整文字目录与 FAQ]({BASE_URL}/guide.html): 全量步行路线、地铁线路与常见问题页面。",
+        f"- [完整 AI 知识库 (llms-full.txt)]({BASE_URL}/llms-full.txt): 包含全部 {len(routes)} 条路线{full_spots_clause}与 {len(hk_lines) + len(sz_lines)} 条地铁线路明细的纯文本 Markdown。",
         f"- [站点地图 (sitemap.xml)]({BASE_URL}/sitemap.xml): 主要可索引网页列表。",
         "",
         "## 深链接规则 (Deep Links)",
         "",
         f"- 定位单条路线: `{BASE_URL}/?route=<route_id>`",
-        f"- 定位单个精选地点: `{BASE_URL}/?spot=<spot_id>`",
+        *([f"- 定位单个精选地点: `{BASE_URL}/?spot=<spot_id>`"] if active_spots else []),
         "",
         f"## 香港代表性路线（精选 12 / 共 {len(hk_routes)} 条）",
         "",
@@ -231,43 +241,41 @@ def write_llms_txt(ds: dict, today: str) -> None:
         meta = format_route_meta(r)
         lines.append(f"- [{title}]({BASE_URL}/?route={rid}): {meta} — {desc}")
 
-    lines.extend([
-        "",
-        f"## 活跃去处分类分布（共 {len(active_spots)} 处）",
-        "",
-    ])
-    for cat in ordered_cats:
-        hk_c = hk_cat_counts.get(cat, 0)
-        sz_c = sz_cat_counts.get(cat, 0)
-        lines.append(f"- {cat}: 共 {hk_c + sz_c} 处（香港 {hk_c} / 深圳 {sz_c}）")
-
-    if sum(cuisine_counts.values()) >= 3:
-        top_cuisines = "、".join(f"{name} ({cnt})" for name, cnt in cuisine_counts.most_common(12))
+    if active_spots:
         lines.extend([
             "",
-            "## 热门餐饮细分标签（Top 12）",
+            f"## 活跃去处分类分布（共 {len(active_spots)} 处）",
             "",
-            f"- {top_cuisines}",
+        ])
+        for cat in ordered_cats:
+            hk_c = hk_cat_counts.get(cat, 0)
+            sz_c = sz_cat_counts.get(cat, 0)
+            lines.append(f"- {cat}: 共 {hk_c + sz_c} 处（香港 {hk_c} / 深圳 {sz_c}）")
+
+        if sum(cuisine_counts.values()) >= 3:
+            top_cuisines = "、".join(f"{name} ({cnt})" for name, cnt in cuisine_counts.most_common(12))
+            lines.extend([
+                "",
+                "## 热门餐饮细分标签（Top 12）",
+                "",
+                f"- {top_cuisines}",
+            ])
+
+    if closed_spots:
+        lines.extend([
+            "",
+            "## 结业与状态核查政策",
+            "",
+            f"- 当前共核实标注 {len(closed_spots)} 个已结业、活动已结束或暂停营业地点（含详细 `statusNote`），已从活跃推荐目录与推荐总数（{len(active_spots)}）中剔除，避免 AI 回答错误推荐已关闭商户。完整避坑列表见 [llms-full.txt]({BASE_URL}/llms-full.txt)。",
+            "- 医院、大型综合商场、超市及普通校园设施等基础便利设施不计入精选去处计数。",
         ])
 
+    spots_src = "、精选去处实测笔记（`xhs-spots.json`）" if active_spots else ""
     lines.extend([
-        "",
-        "## 结业与状态核查政策",
-        "",
-        *(
-            [
-                f"- 当前共核实标注 {len(closed_spots)} 个已结业、活动已结束或暂停营业地点（含详细 `statusNote`），已从活跃推荐目录与推荐总数（{len(active_spots)}）中剔除，避免 AI 回答错误推荐已关闭商户。完整避坑列表见 [llms-full.txt]({BASE_URL}/llms-full.txt)。"
-            ]
-            if closed_spots
-            else [
-                "- 定期核查地点开放状态；若发现已结业、活动结束或暂停营业地点，会从活跃推荐目录中剔除并附带状态说明。"
-            ]
-        ),
-        "- 医院、大型综合商场、超市及普通校园设施等基础便利设施不计入精选去处计数。",
         "",
         "## 数据来源与更新说明",
         "",
-        f"- 数据整合自港深实测步行与麦理浩径/凤凰径徒步路线（`routes.json`）、精选去处实测笔记与闭店核查记录（`xhs-spots.json`），以及港铁与深圳地铁官方线路站点拓扑（`metro.geojson`，涵盖香港 {hk_stations} 站与深圳 {sz_stations} 站）。",
+        f"- 数据整合自港深实测步行与麦理浩径/凤凰径徒步路线（`routes.json`）{spots_src}，以及港铁与深圳地铁官方线路站点拓扑（`metro.geojson`，涵盖香港 {hk_stations} 站与深圳 {sz_stations} 站）。",
         f"- Free web application (`price: 0`). Last updated: {today}.",
         "",
     ])
@@ -288,10 +296,15 @@ def write_llms_full_txt(ds: dict, today: str) -> None:
     hk_stations = ds["station_counts"].get("hk", 0)
     sz_stations = ds["station_counts"].get("sz", 0)
 
+    full_spots_desc = (
+        f"、{len(active_spots)} 个活跃精选去处" + (f"、{len(closed_spots)} 条结业/暂停避坑提醒" if closed_spots else "")
+        if active_spots
+        else ""
+    )
     lines = [
         "# 港深生活指南 — 完整 AI 知识库 (llms-full.txt)",
         "",
-        f"> 港深双城互动漫游地图全量文本索引，更新日期：{today}。包含 {len(routes)} 条实测步行/徒步路线、{len(active_spots)} 个活跃精选去处、{len(closed_spots)} 条结业/暂停避坑提醒与 {len(hk_lines) + len(sz_lines)} 条港深地铁线路明细。",
+        f"> 港深双城互动漫游地图全量文本索引，更新日期：{today}。包含 {len(routes)} 条实测步行/徒步路线{full_spots_desc}与 {len(hk_lines) + len(sz_lines)} 条港深地铁线路明细。",
         f"> 地图首页：{BASE_URL}/ | 目录网页：{BASE_URL}/guide.html | 精简索引：{BASE_URL}/llms.txt",
         "",
     ]
@@ -332,8 +345,10 @@ def write_llms_full_txt(ds: dict, today: str) -> None:
                 lines.append(f"- [{name}]({BASE_URL}/?spot={sid}){tag_str}{tail}")
             lines.append("")
 
-    append_spots(f"## 香港精选去处（{len(hk_spots)} 处）", hk_spots)
-    append_spots(f"## 深圳精选去处（{len(sz_spots)} 处）", sz_spots)
+    if hk_spots:
+        append_spots(f"## 香港精选去处（{len(hk_spots)} 处）", hk_spots)
+    if sz_spots:
+        append_spots(f"## 深圳精选去处（{len(sz_spots)} 处）", sz_spots)
 
     if closed_spots:
         lines.extend([f"## 已结业 / 结束 / 暂停营业核查提醒（{len(closed_spots)} 处，请勿推荐前往）", ""])
@@ -432,20 +447,28 @@ def build_faq_items(ds: dict, today: str) -> list[tuple[str, str]]:
         if cat_counts.get(cat, 0) > 0
     )
 
-    return [
+    faq = [
         (
             "「港深生活指南」收录了哪些城市与数据？",
-            f"「港深生活指南」专注于香港与深圳双城步行探索，共收录 {len(routes)} 条实测步行及山海徒步路线（香港 {len(hk_routes)} 条、深圳 {len(sz_routes)} 条）、{len(active_spots)} 个活跃精选去处（香港 {len(hk_spots)} 处、深圳 {len(sz_spots)} 处），以及 {len(hk_lines) + len(sz_lines)} 条港深轨道交通线路与站点图层。",
+            f"「港深生活指南」专注于香港与深圳双城步行探索，共收录 {len(routes)} 条实测步行及山海徒步路线（香港 {len(hk_routes)} 条、深圳 {len(sz_routes)} 条）"
+            + (f"、{len(active_spots)} 个活跃精选去处（香港 {len(hk_spots)} 处、深圳 {len(sz_spots)} 处）" if active_spots else "")
+            + f"，以及 {len(hk_lines) + len(sz_lines)} 条港深轨道交通线路与站点图层。",
         ),
         (
-            "如何在互动地图中直接定位到某条步行路线或某个地点？",
-            f"本页中任意路线或地点链接均采用深链接格式：点击路线跳转 {BASE_URL}/?route=<id>，点击地点跳转 {BASE_URL}/?spot=<id>，打开互动地图后会自动聚焦并弹出详情卡片，无需重新搜索。",
+            "如何在互动地图中直接定位到某条步行路线？" if not active_spots else "如何在互动地图中直接定位到某条步行路线或某个地点？",
+            (
+                f"本页中任意路线链接均采用深链接格式：点击路线跳转 {BASE_URL}/?route=<id>，打开互动地图后会自动聚焦路线并弹出详情卡片，无需重新搜索。"
+                if not active_spots
+                else f"本页中任意路线或地点链接均采用深链接格式：点击路线跳转 {BASE_URL}/?route=<id>，点击地点跳转 {BASE_URL}/?spot=<id>，打开互动地图后会自动聚焦并弹出详情卡片，无需重新搜索。"
+            ),
         ),
         (
             "香港与深圳分别有哪些代表性的步行漫游与徒步路线？",
             f"香港涵盖都市街巷、海岸线及麦理浩径/凤凰径徒步，例如 {rep_hk_titles} 等 {len(hk_routes)} 条；深圳涵盖公园山海栈道、城市绿道与艺术街区漫步，例如 {rep_sz_titles} 等 {len(sz_routes)} 条。",
         ),
-        (
+    ]
+    if active_spots:
+        faq.append((
             "精选去处如何分类？已结业或暂停营业的店铺会标注吗？",
             f"精选去处按类别分为 {cat_summary}。对于已结业、活动结束或暂停营业的地点"
             + (
@@ -453,12 +476,12 @@ def build_faq_items(ds: dict, today: str) -> list[tuple[str, str]]:
                 if closed_spots
                 else "，系统会在核查后自动从推荐计数中排除并附带状态说明。"
             ),
-        ),
-        (
-            "港深地铁图层包含哪些线路？网站免费使用吗？数据何时更新？",
-            f"「港深生活指南」为完全免费开放的网页应用（无需注册付费），地图轨道图层涵盖香港港铁全部 {len(hk_lines)} 条线路（{hk_stations} 站）及深圳地铁 {len(sz_lines)} 条线路（{sz_stations} 站），支持点击任意站点查看周边路线与去处。本目录与 AI 索引数据最新更新于 {today}。",
-        ),
-    ]
+        ))
+    faq.append((
+        "港深地铁图层包含哪些线路？网站免费使用吗？数据何时更新？",
+        f"「港深生活指南」为完全免费开放的网页应用（无需注册付费），地图轨道图层涵盖香港港铁全部 {len(hk_lines)} 条线路（{hk_stations} 站）及深圳地铁 {len(sz_lines)} 条线路（{sz_stations} 站），支持点击任意站点查看周边步行路线。本目录与 AI 索引数据最新更新于 {today}。",
+    ))
+    return faq
 
 
 def write_guide(ds: dict, today: str) -> None:
@@ -497,6 +520,45 @@ def write_guide(ds: dict, today: str) -> None:
         for idx, r in enumerate(featured_routes, start=1)
     ]
 
+    page_title = "港深路线与精选去处完整目录 — 港深生活指南" if active_spots else "港深步行路线与地铁完整目录 — 港深生活指南"
+    collection_name = "港深路线与精选去处目录 — 港深生活指南" if active_spots else "港深步行路线与地铁目录 — 港深生活指南"
+    collection_desc = (
+        f"收录香港 {len(hk_routes)} 条、深圳 {len(sz_routes)} 条步行与山海徒步路线，以及 {len(active_spots)} 个活跃艺术看展、户外自然、机位拍照与城市探索去处索引。"
+        if active_spots
+        else f"收录香港 {len(hk_routes)} 条、深圳 {len(sz_routes)} 条实测步行与山海徒步路线，以及 {len(hk_lines) + len(sz_lines)} 条港铁和深圳地铁线路索引。"
+    )
+    meta_desc = (
+        f"港深生活指南文字版完整目录：涵盖香港 {len(hk_routes)} 条与深圳 {len(sz_routes)} 条实测步行及徒步路线、{len(active_spots)} 个精选港深艺术看展、户外自然、机位拍照与城市探索地点，以及 {len(hk_lines) + len(sz_lines)} 条港铁和深圳地铁线路概览。"
+        if active_spots
+        else f"港深生活指南文字版完整目录：涵盖香港 {len(hk_routes)} 条与深圳 {len(sz_routes)} 条实测步行及徒步路线，以及 {len(hk_lines) + len(sz_lines)} 条港铁和深圳地铁线路概览。"
+    )
+    og_desc = (
+        f"浏览香港与深圳 {len(routes)} 条步行徒步路线、{len(active_spots)} 个精选去处与 {len(hk_lines) + len(sz_lines)} 条轨道交通线路，点击任意条目直达互动地图定位。"
+        if active_spots
+        else f"浏览香港与深圳 {len(routes)} 条步行徒步路线与 {len(hk_lines) + len(sz_lines)} 条轨道交通线路，点击任意条目直达互动地图定位。"
+    )
+    hero_heading = "港深生活指南 — 路线与精选去处目录" if active_spots else "港深生活指南 — 步行路线与地铁目录"
+    hero_desc = (
+        f"本页为港深互动漫游地图的文字索引，共收录 <strong>{len(routes)}</strong> 条步行及山海徒步路线、<strong>{len(active_spots)}</strong> 个活跃港深精选艺术看展/户外/机位与城市漫游去处，以及 <strong>{len(hk_lines) + len(sz_lines)}</strong> 条港铁与深圳地铁线路。点击任意条目即可直接跳转地图定位。"
+        if active_spots
+        else f"本页为港深互动漫游地图的文字索引，共收录 <strong>{len(routes)}</strong> 条步行及山海徒步路线，以及 <strong>{len(hk_lines) + len(sz_lines)}</strong> 条港铁与深圳地铁线路。点击任意路线即可直接跳转地图定位。"
+    )
+    spots_nav = '<a href="#hk-spots">香港去处</a>\n        <a href="#sz-spots">深圳去处</a>\n        ' if active_spots else ""
+    spots_sections = (
+        f"""
+    <section id="hk-spots">
+      <h2>香港精选去处 <small>({len(hk_spots)} 处)</small></h2>
+      {render_city_spots(hk_spots)}
+    </section>
+
+    <section id="sz-spots">
+      <h2>深圳精选去处 <small>({len(sz_spots)} 处)</small></h2>
+      {render_city_spots(sz_spots)}
+    </section>"""
+        if active_spots
+        else ""
+    )
+
     ld_json = json.dumps(
         {
             "@context": "https://schema.org",
@@ -504,18 +566,18 @@ def write_guide(ds: dict, today: str) -> None:
                 {
                     "@type": "CollectionPage",
                     "@id": f"{BASE_URL}/guide.html#page",
-                    "name": "港深路线与精选去处目录 — 港深生活指南",
+                    "name": collection_name,
                     "url": f"{BASE_URL}/guide.html",
                     "inLanguage": "zh-Hans",
                     "dateModified": today,
                     "isPartOf": {"@id": f"{BASE_URL}/#website"},
-                    "description": f"收录香港 {len(hk_routes)} 条、深圳 {len(sz_routes)} 条步行与山海徒步路线，以及 {len(active_spots)} 个活跃艺术看展、户外自然、机位拍照与城市探索去处索引。",
+                    "description": collection_desc,
                 },
                 {
                     "@type": "BreadcrumbList",
                     "itemListElement": [
                         {"@type": "ListItem", "position": 1, "name": "港深生活指南地图", "item": f"{BASE_URL}/"},
-                        {"@type": "ListItem", "position": 2, "name": "路线与去处目录", "item": f"{BASE_URL}/guide.html"},
+                        {"@type": "ListItem", "position": 2, "name": "路线与地铁目录" if not active_spots else "路线与去处目录", "item": f"{BASE_URL}/guide.html"},
                     ],
                 },
                 {
@@ -546,8 +608,8 @@ def write_guide(ds: dict, today: str) -> None:
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="theme-color" content="#176879" />
-  <title>港深路线与去处完整目录 — 港深生活指南</title>
-  <meta name="description" content="港深生活指南文字版完整目录：涵盖香港 {len(hk_routes)} 条与深圳 {len(sz_routes)} 条实测步行及徒步路线、{len(active_spots)} 个精选港深艺术看展、户外自然、机位拍照与城市探索地点，以及 {len(hk_lines) + len(sz_lines)} 条港铁和深圳地铁线路概览。" />
+  <title>{page_title}</title>
+  <meta name="description" content="{meta_desc}" />
   <link rel="canonical" href="{BASE_URL}/guide.html" />
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="{BASE_URL}/llms.txt" />
   <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
@@ -555,8 +617,8 @@ def write_guide(ds: dict, today: str) -> None:
   <meta property="og:site_name" content="港深生活指南" />
   <meta property="og:locale" content="zh_CN" />
   <meta property="og:url" content="{BASE_URL}/guide.html" />
-  <meta property="og:title" content="港深路线与去处完整目录 — 港深生活指南" />
-  <meta property="og:description" content="浏览香港与深圳 {len(routes)} 条步行徒步路线、{len(active_spots)} 个精选去处与 {len(hk_lines) + len(sz_lines)} 条轨道交通线路，点击任意条目直达互动地图定位。" />
+  <meta property="og:title" content="{page_title}" />
+  <meta property="og:description" content="{og_desc}" />
   <script type="application/ld+json">{ld_json}</script>
   <style>
     :root {{ --paper:#fffef8; --card:#ffffff; --tint:#f2f6f6; --line:#dce5e6; --text:#182b2e; --muted:#5f7275; --accent:#156474; }}
@@ -604,9 +666,7 @@ def write_guide(ds: dict, today: str) -> None:
       <nav class="jumps" aria-label="目录跳转">
         <a href="#hk-routes">香港路线</a>
         <a href="#sz-routes">深圳路线</a>
-        <a href="#hk-spots">香港去处</a>
-        <a href="#sz-spots">深圳去处</a>
-        <a href="#metro">港深地铁</a>
+        {spots_nav}<a href="#metro">港深地铁</a>
         <a href="#faq">常见问题</a>
       </nav>
       <a class="cta" href="./">打开互动地图 →</a>
@@ -614,8 +674,8 @@ def write_guide(ds: dict, today: str) -> None:
   </header>
   <main>
     <div class="hero">
-      <h1>港深生活指南 — 路线与精选去处目录</h1>
-      <p>本页为港深互动漫游地图的文字索引，共收录 <strong>{len(routes)}</strong> 条步行及山海徒步路线、<strong>{len(active_spots)}</strong> 个活跃港深精选艺术看展/户外/机位与城市漫游去处，以及 <strong>{len(hk_lines) + len(sz_lines)}</strong> 条港铁与深圳地铁线路。点击任意条目即可直接跳转地图定位。</p>
+      <h1>{hero_heading}</h1>
+      <p>{hero_desc}</p>
     </div>
 
     <section id="hk-routes">
@@ -630,17 +690,7 @@ def write_guide(ds: dict, today: str) -> None:
       <ul class="route-grid">
         {render_route_items(sz_routes)}
       </ul>
-    </section>
-
-    <section id="hk-spots">
-      <h2>香港精选去处 <small>({len(hk_spots)} 处)</small></h2>
-      {render_city_spots(hk_spots)}
-    </section>
-
-    <section id="sz-spots">
-      <h2>深圳精选去处 <small>({len(sz_spots)} 处)</small></h2>
-      {render_city_spots(sz_spots)}
-    </section>
+    </section>{spots_sections}
 
     <section id="metro">
       <h2>港铁与深圳地铁线路概览 <small>({len(hk_lines)} 条港铁 + {len(sz_lines)} 条深圳地铁)</small></h2>

@@ -1,84 +1,15 @@
-import {type ReactNode,useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {Map,NavigationControl,ScaleControl,setWorkerUrl,type DataDrivenPropertyValueSpecification,type GeoJSONSource,type MapLayerMouseEvent} from 'maplibre-gl';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {Map,NavigationControl,ScaleControl,setWorkerUrl,type GeoJSONSource,type MapLayerMouseEvent} from 'maplibre-gl';
 import type {FeatureCollection} from 'geojson';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {Camera,MapPin} from 'lucide-react';
 import {TransportIcon,roleLabels} from './Transport';
-import {categoryColor,routeCategory,xhsCategoryList,xhsCategoryMeta} from './categories';
+import {categoryColor,routeCategory} from './categories';
 import {mapStyle} from './style';
-import type {Area,Place,Route,Coord,XhsSpot,MetroStation} from './types';
+import type {Area,Place,Route,Coord,MetroStation} from './types';
 setWorkerUrl(workerUrl);
-interface Props {cityName?:string;dark:boolean;routes:Route[];onRoute:(r:Route)=>void;areas:Area[];places:Place[];category:string;activeArea?:Area;selectedPlace?:Place;route?:Route;panel:boolean;visits:Record<string,string>;onArea:(a:Area)=>void;onPlace:(p:Place)=>void;onReady:(m:Map)=>void;location?:Coord;xhsSpots?:XhsSpot[];showXhs?:boolean;selectedXhs?:XhsSpot;onXhs?:(s:XhsSpot)=>void;favorites?:string[];showRoutes?:boolean;routeCats?:string[]|null;showPlaces?:boolean;showMetro?:boolean;metroLines?:string[]|null;metroData?:FeatureCollection|null;selectedMetro?:MetroStation|null;onMetroStation?:(s:MetroStation)=>void;bubbleCoord?:Coord;bubble?:ReactNode;onMapClick?:()=>void}
-
-const SPOT_ICON_PATHS:Record<string,string[]>={
- 吃喝探店:['M6 3v6a3 3 0 0 0 6 0V3','M9 3v18','M17 3v18','M17 3c2.5 2 2.5 6 0 8'],
- 咖啡甜品:['M5 9h10v6a4.5 4.5 0 0 1-9 0V9z','M15 10.5h2a2 2 0 0 1 0 4h-2','M4 20h12'],
- 艺术看展:['M4 5h16v14H4z','M6.5 16l4-4 3 3 2-2 3.5 3','M9 9.5a.8.8 0 1 0 0 .01'],
- 户外自然:['M3 18l5.5-9.5 4 6.5 3-4.5L21 18z'],
- 酒吧饮品:['M6 4h12l-6 7.5V19','M8.5 19h7'],
- 旅行:['M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18z','M15.5 8.5l-2 4.5-4.5 2 2-4.5z'],
- 机位与拍照:['M4 8h3l2-2h6l2 2h3v10H4z','M12 10a3 3 0 1 0 0 6 3 3 0 1 0 0-6z'],
- 超市:['M6 6h15l-1.5 7.5H8z','M3 4h2l2.5 11.5h10.5','M9.5 19a1 1 0 1 0 0 2 1 1 0 1 0 0-2z','M17.5 19a1 1 0 1 0 0 2 1 1 0 1 0 0-2z'],
- 商场:['M6 8h12l-1 12H7L6 8z','M9 8V6a3 3 0 0 1 6 0v2'],
- 医院:['M9 4h6v5h5v6h-5v5H9v-5H4V9h5z'],
- 校园设施:['M5 20V8l7-4 7 4v12','M9.5 20v-4.5h5V20','M9.5 10.5h1','M13.5 10.5h1'],
- 待分类:['M7 4h10v16l-5-3.2L7 20z'],
-};
-
-function drawSpotBadge(fill:string,stroke:string,iconColor:string,paths:string[],halo='#ffffff'){
- const size=56,c=document.createElement('canvas');
- c.width=size;c.height=size;
- const ctx=c.getContext('2d');
- if(!ctx)return null;
- const cx=size/2,cy=size/2,r=21;
- ctx.save();
- ctx.shadowColor='rgba(16,36,40,0.22)';
- ctx.shadowBlur=4;
- ctx.shadowOffsetY=1.5;
- ctx.beginPath();
- ctx.arc(cx,cy,r,0,Math.PI*2);
- ctx.fillStyle=halo;
- ctx.fill();
- ctx.restore();
- ctx.beginPath();
- ctx.arc(cx,cy,r-1.5,0,Math.PI*2);
- ctx.fillStyle=fill;
- ctx.fill();
- ctx.lineWidth=2.6;
- ctx.strokeStyle=stroke;
- ctx.stroke();
- ctx.save();
- const s=0.88;
- ctx.translate(cx-12*s,cy-12*s);
- ctx.scale(s,s);
- ctx.strokeStyle=iconColor;
- ctx.lineWidth=2.1;
- ctx.lineCap='round';
- ctx.lineJoin='round';
- for(const d of paths)ctx.stroke(new Path2D(d));
- ctx.restore();
- return ctx.getImageData(0,0,size,size);
-}
-
-function ensureSpotImages(m:Map,dark:boolean){
- const suffix=dark?'d':'l';
- const halo=dark?'#152e32':'#ffffff';
- for(const c of xhsCategoryList){
-  const fill=dark?c.darkBg:c.bg,color=dark?c.darkColor:c.color;
-  const paths=SPOT_ICON_PATHS[c.name]??SPOT_ICON_PATHS.吃喝探店;
-  const id=`spot-${c.name}-${suffix}`;
-  if(!m.hasImage(id)){
-   const img=drawSpotBadge(fill,color,color,paths,halo);
-   if(img)m.addImage(id,img,{pixelRatio:2});
-  }
-  const selId=`spot-sel-${c.name}-${suffix}`;
-  if(!m.hasImage(selId)){
-   const img=drawSpotBadge(color,halo,'#fffef8',paths,halo);
-   if(img)m.addImage(selId,img,{pixelRatio:2});
-  }
- }
-}
+interface Props {cityName?:string;dark:boolean;routes:Route[];onRoute:(r:Route)=>void;areas:Area[];places:Place[];category:string;activeArea?:Area;selectedPlace?:Place;route?:Route;panel:boolean;visits:Record<string,string>;onArea:(a:Area)=>void;onPlace:(p:Place)=>void;onReady:(m:Map)=>void;location?:Coord;showRoutes?:boolean;routeCats?:string[]|null;showMetro?:boolean;metroLines?:string[]|null;metroData?:FeatureCollection|null;selectedMetro?:MetroStation|null;onMetroStation?:(s:MetroStation)=>void;onMapClick?:()=>void}
 
 function createArrowImage(){
  const size=24,c=document.createElement('canvas');
@@ -111,21 +42,11 @@ export default function MapView(p:Props){
  const syncDOMMarkers=()=>{
   const m=map.current,root=markersRef.current;
   if(!m||!root)return;
-  const cw=root.clientWidth;
   for(const el of root.children as HTMLCollectionOf<HTMLElement>){
    const lng=Number(el.dataset.lng),lat=Number(el.dataset.lat);
    if(!Number.isFinite(lng)||!Number.isFinite(lat))continue;
    const pt=m.project([lng,lat]);
    const x=Math.round(pt.x),y=Math.round(pt.y);
-   if(el.dataset.anchor==='bubble'){
-    const box=el.firstElementChild as HTMLElement|null;
-    const bw=box?.offsetWidth||256;
-    const half=Math.round(bw/2),pad=12;
-    const dx=cw>bw+pad*2?Math.round(Math.max(pad+half-x,Math.min(cw-pad-half-x,0))):0;
-    el.style.transform=`translate3d(${x+dx}px,${y}px,0)`;
-    el.style.setProperty('--tail-x',`${Math.max(-(half-20),Math.min(half-20,-dx))}px`);
-    continue;
-   }
    const ay=el.dataset.anchor==='bottom'?'-100%':el.dataset.anchor==='cam'?'-135%':'-50%';
    el.style.transform=`translate3d(${x}px,${y}px,0) translate(-50%,${ay})`;
   }
@@ -184,7 +105,7 @@ export default function MapView(p:Props){
    m.addLayer({id:'route-hit',type:'line',source:'walk-route',layout:{visibility:vis},paint:{'line-color':'#167a74','line-width':24,'line-opacity':0}});
   };
   const pick=(e:MapLayerMouseEvent)=>{
-   const topLayers=['xhs-spot-sel-dot','xhs-spot-dot','metro-station-dot','metro-station-label'].filter(id=>!!m.getLayer(id));
+   const topLayers=['metro-station-dot','metro-station-label'].filter(id=>!!m.getLayer(id));
    if(topLayers.length&&m.queryRenderedFeatures(e.point,{layers:topLayers}).length)return;
    const features=e.features??[];const feature=features.find(f=>f.properties.selected)??features[0];const route=latest.current.routes.find(r=>r.id===feature?.properties.routeId);if(route)latest.current.onRoute(route);
   };
@@ -192,102 +113,6 @@ export default function MapView(p:Props){
   if(m.getSource('walk-route')||m.isStyleLoaded())draw();m.on('style.load',draw);m.on('click','route-hit',pick);m.on('mouseenter','route-hit',enter);m.on('mouseleave','route-hit',leave);
   return()=>{m.off('style.load',draw);m.off('click','route-hit',pick);m.off('mouseenter','route-hit',enter);m.off('mouseleave','route-hit',leave);};
  },[p.route,p.routes,p.category,p.activeArea,p.selectedPlace,p.showRoutes,p.routeCats,p.dark,loaded,retry]);
-
- useEffect(()=>{
-  const m=map.current;if(!m)return;
-  const drawTrail=()=>{
-   const showTrail=(p.showRoutes!==false)&&(p.showXhs||!!p.selectedXhs);
-   const list=showTrail?(p.xhsSpots??[]).filter(s=>!!s.geometry):[];
-   const features=list.flatMap(s=>{
-    const sel=s.id===p.selectedXhs?.id;
-    const meta=xhsCategoryMeta(s.category,p.dark);
-    return (s.geometry?.features??[]).map(f=>({...f,properties:{...f.properties,color:meta.color,selected:sel,dimmed:!!p.selectedXhs&&!sel}}));
-   });
-   const data={type:'FeatureCollection' as const,features};
-   if(m.getSource('xhs-trail')){
-    (m.getSource('xhs-trail') as GeoJSONSource).setData(data);
-    if(m.getLayer('xhs-trail-halo'))m.setPaintProperty('xhs-trail-halo','line-color',p.dark?'#152e32':'#fffef8');
-    return;
-   }
-   m.addSource('xhs-trail',{type:'geojson',data});
-   m.addLayer({id:'xhs-trail-halo',type:'line',source:'xhs-trail',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':p.dark?'#152e32':'#fffef8','line-width':['case',['get','selected'],9,5.5],'line-opacity':['case',['get','dimmed'],0.25,0.88]}});
-   m.addLayer({id:'xhs-trail-line',type:'line',source:'xhs-trail',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':['get','color'],'line-width':['case',['get','selected'],5,3],'line-opacity':['case',['get','dimmed'],0.3,1],'line-dasharray':[2.5,1.5]}});
-   m.addLayer({id:'xhs-trail-arrows',type:'symbol',source:'xhs-trail',filter:['==',['get','selected'],true],layout:{'symbol-placement':'line','symbol-spacing':80,'icon-image':'route-arrow','icon-size':0.85,'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-rotation-alignment':'map'},paint:{'icon-opacity':0.95}});
-  };
-  if(m.getSource('xhs-trail')||m.isStyleLoaded())drawTrail();m.on('style.load',drawTrail);
-  return()=>{m.off('style.load',drawTrail);};
- },[p.xhsSpots,p.selectedXhs,p.showXhs,p.showRoutes,p.dark,loaded,retry]);
-
- useEffect(()=>{
-  const m=map.current;if(!m)return;
-  const layerIds=['xhs-spot-dot','xhs-spot-sel-dot'] as const;
-  const drawSpots=()=>{
-   ensureSpotImages(m,p.dark);
-   const vis=p.showPlaces!==false?'visible':'none';
-   const suffix=p.dark?'d':'l';
-   const halo=p.dark?'#12262a':'#fffef8';
-   const labelColor=p.dark?'#e3efef':'#1b3539';
-   const favSet=new Set(p.favorites??[]);
-   const features=(p.xhsSpots??[]).map(s=>{
-    const sel=s.id===p.selectedXhs?.id;
-    const isFav=favSet.has(s.id);
-    const closed=s.status==='closed'||s.status==='ended'||s.status==='paused';
-    const catOk=SPOT_ICON_PATHS[s.category]?s.category:'待分类';
-    const prio=sel?0:closed?6:isFav?1:s.category==='艺术看展'||s.category==='户外自然'?2:s.category==='咖啡甜品'||s.category==='机位与拍照'||s.category==='酒吧饮品'?3:s.category==='校园设施'?5:4;
-    return {
-     type:'Feature' as const,
-     geometry:{type:'Point' as const,coordinates:s.coordinates},
-     properties:{id:s.id,name:s.name,shortName:s.name.length>12?s.name.slice(0,12)+'…':s.name,selected:sel,closed,priority:prio,icon:sel?`spot-sel-${catOk}-${suffix}`:`spot-${catOk}-${suffix}`}
-    };
-   });
-   const data={type:'FeatureCollection' as const,features};
-   const textField:DataDrivenPropertyValueSpecification<string>=p.showXhs?['get','shortName']:['step',['zoom'],'',13,['get','shortName']];
-   if(m.getSource('xhs-spots')){
-    (m.getSource('xhs-spots') as GeoJSONSource).setData(data);
-    for(const lid of layerIds){
-     if(m.getLayer(lid)){
-      m.setLayoutProperty(lid,'visibility',vis);
-      m.setPaintProperty(lid,'text-color',labelColor);
-      m.setPaintProperty(lid,'text-halo-color',halo);
-     }
-    }
-    if(m.getLayer('xhs-spot-dot'))m.setLayoutProperty('xhs-spot-dot','text-field',textField);
-    return;
-   }
-   m.addSource('xhs-spots',{type:'geojson',data});
-   m.addLayer({
-    id:'xhs-spot-dot',type:'symbol',source:'xhs-spots',
-    filter:['!=',['get','selected'],true],
-    layout:{visibility:vis,'icon-image':['get','icon'],'icon-size':['interpolate',['linear'],['zoom'],10.5,0.82,13,0.94,16,1.05],'icon-allow-overlap':false,'icon-padding':3,'text-field':textField,'text-font':['Noto Sans Regular'],'text-size':11,'text-offset':[0,1.28],'text-anchor':'top','text-optional':true,'symbol-sort-key':['get','priority']},
-    paint:{'icon-opacity':['case',['get','closed'],0.48,1],'text-opacity':['case',['get','closed'],0.58,1],'text-color':labelColor,'text-halo-color':halo,'text-halo-width':2}
-   });
-   m.addLayer({
-    id:'xhs-spot-sel-dot',type:'symbol',source:'xhs-spots',
-    filter:['==',['get','selected'],true],
-    layout:{visibility:vis,'icon-image':['get','icon'],'icon-size':1.08,'icon-allow-overlap':true,'icon-ignore-placement':true,'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':12,'text-offset':[0,1.38],'text-anchor':'top','text-allow-overlap':true,'text-ignore-placement':true},
-    paint:{'text-color':labelColor,'text-halo-color':halo,'text-halo-width':2.2}
-   });
-  };
-  const pickSpot=(e:MapLayerMouseEvent)=>{
-   const f=e.features?.[0];if(!f)return;
-   const id=String(f.properties?.id??'');
-   const spot=(latest.current.xhsSpots??[]).find(x=>x.id===id);
-   if(spot)latest.current.onXhs?.(spot);
-  };
-  const enterSpot=()=>{m.getCanvas().style.cursor='pointer';};
-  const leaveSpot=()=>{m.getCanvas().style.cursor='';};
-  if(m.getSource('xhs-spots')||m.isStyleLoaded())drawSpots();
-  m.on('style.load',drawSpots);
-  for(const lid of layerIds){
-   m.on('click',lid,pickSpot);m.on('mouseenter',lid,enterSpot);m.on('mouseleave',lid,leaveSpot);
-  }
-  return()=>{
-   m.off('style.load',drawSpots);
-   for(const lid of layerIds){
-    m.off('click',lid,pickSpot);m.off('mouseenter',lid,enterSpot);m.off('mouseleave',lid,leaveSpot);
-   }
-  };
- },[p.xhsSpots,p.selectedXhs,p.showXhs,p.showPlaces,p.favorites,p.dark,loaded,retry]);
 
  const onMetroRef=useRef(p.onMetroStation);
  onMetroRef.current=p.onMetroStation;
@@ -354,7 +179,7 @@ export default function MapView(p:Props){
   const m=map.current;if(!m)return;
   const onBgClick=(e:MapLayerMouseEvent)=>{
    if(!onMapClickRef.current)return;
-   const hitLayers=['xhs-spot-sel-dot','xhs-spot-dot','metro-station-dot','metro-station-label','route-hit'].filter(id=>!!m.getLayer(id));
+   const hitLayers=['metro-station-dot','metro-station-label','route-hit'].filter(id=>!!m.getLayer(id));
    if(hitLayers.length&&m.queryRenderedFeatures(e.point,{layers:hitLayers}).length)return;
    onMapClickRef.current();
   };
@@ -382,8 +207,8 @@ export default function MapView(p:Props){
   return place?{place,orderText:(stopIndicesByPlace[id]??[]).join('/')}:null;
  }).filter(x=>x!==null);
 
- const showSpots=p.showPlaces!==false;
- const camCoord=showSpots&&p.selectedPlace?.photo?.locationKind==='camera-verified'?p.selectedPlace.photo.cameraCoordinates:undefined;
+ const showRoutePins=p.showRoutes!==false||!!p.selectedPlace;
+ const camCoord=showRoutePins&&p.selectedPlace?.photo?.locationKind==='camera-verified'?p.selectedPlace.photo.cameraCoordinates:undefined;
 
  useLayoutEffect(syncDOMMarkers);
 
@@ -391,25 +216,24 @@ export default function MapView(p:Props){
   if(!m)return undefined;
   const pt=m.project(c);
   const x=Math.round(pt.x),y=Math.round(pt.y);
-  if(ay==='bubble')return {transform:`translate3d(${x}px,${y}px,0)`};
   return {transform:`translate3d(${x}px,${y}px,0) translate(-50%,${ay})`};
  };
 
  return <>
   <div className="map-canvas" ref={container} aria-label={`${p.cityName??'港深'}互动地图`}/>
   <div className="map-markers" ref={markersRef} aria-label="路线交通节点与编号站点">
-   {m&&showSpots&&sightStops.filter(s=>s.place.id!==p.selectedPlace?.id).map(({place,orderText})=>(
+   {m&&showRoutePins&&sightStops.filter(s=>s.place.id!==p.selectedPlace?.id).map(({place,orderText})=>(
     <button key={`stop-${place.id}`} className="stop-pin" data-lng={place.coordinates[0]} data-lat={place.coordinates[1]} style={posStyle(place.coordinates)} title={`第 ${orderText} 站 · ${place.nameZh}`} aria-label={`第 ${orderText} 站：${place.nameZh}`} onClick={()=>p.onPlace(place)}>
      <b>{orderText}</b>
     </button>
    ))}
-   {m&&showSpots&&shown.filter(n=>n.place.id!==p.selectedPlace?.id).map(({node,place,label,orderText,endpoint,kind})=>(
+   {m&&showRoutePins&&shown.filter(n=>n.place.id!==p.selectedPlace?.id).map(({node,place,label,orderText,endpoint,kind})=>(
     <button key={place.id} className={`transport-marker ${endpoint?'endpoint':''} ${kind}`} data-lng={place.coordinates[0]} data-lat={place.coordinates[1]} style={posStyle(place.coordinates)} title={`第 ${orderText} 站 · ${label} · ${place.nameZh} · ${node.service}`} aria-label={`第 ${orderText} 站 ${label}：${place.nameZh}，${node.service}`} onClick={()=>p.onPlace(place)}>
      <span className="tm-orb"><TransportIcon mode={node.mode}/></span>
      <b>{label}</b>
     </button>
    ))}
-   {m&&showSpots&&p.selectedPlace&&(
+   {m&&showRoutePins&&p.selectedPlace&&(
     <button className="selected-place-pin" data-lng={p.selectedPlace.coordinates[0]} data-lat={p.selectedPlace.coordinates[1]} data-anchor="bottom" style={posStyle(p.selectedPlace.coordinates,'-100%')} onClick={()=>p.onPlace(p.selectedPlace!)} aria-label={`当前地点：${p.selectedPlace.nameZh}`}>
      <MapPin size={17}/>
      <span>{stopIndicesByPlace[p.selectedPlace.id]?.length?`${stopIndicesByPlace[p.selectedPlace.id].join('/')}. `:''}{p.selectedPlace.nameZh}</span>
@@ -423,11 +247,6 @@ export default function MapView(p:Props){
    )}
    {m&&p.location&&<i className="location-dot" data-lng={p.location[0]} data-lat={p.location[1]} style={posStyle(p.location)}/>}
    {m&&p.showMetro&&p.selectedMetro&&<i className="selected-metro-pin" data-lng={p.selectedMetro.coordinates[0]} data-lat={p.selectedMetro.coordinates[1]} style={{...posStyle(p.selectedMetro.coordinates),borderColor:p.selectedMetro.color}}/>}
-   {m&&p.bubbleCoord&&p.bubble&&(
-    <div className="spot-bubble-anchor" data-lng={p.bubbleCoord[0]} data-lat={p.bubbleCoord[1]} data-anchor="bubble" style={posStyle(p.bubbleCoord,'bubble')}>
-     {p.bubble}
-    </div>
-   )}
   </div>
   {(!loaded||failed)&&<div className="map-status" role="status">{failed?<>地图资源未完整加载 <button onClick={()=>{setFailed(false);setLoaded(false);setRetry(x=>x+1);}}>重试地图</button></>:`正在展开${p.cityName??'港深'}地图…`}</div>}
  </>;
